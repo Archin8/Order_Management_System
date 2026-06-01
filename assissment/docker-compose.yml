@@ -1,0 +1,87 @@
+services:
+  # ── PostgreSQL Database ─────────────────────────────────────────────────────
+  db:
+    image: postgres:16-alpine
+    container_name: inventory_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-inventory_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-inventory_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── FastAPI Backend ─────────────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: inventory_api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-inventory_db}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./app:/app/app
+
+  # ── React Frontend ──────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ../client
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ""   # Empty = nginx proxy handles routing to api service
+    container_name: inventory_frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - api
+    command: >
+      sh -c "
+        echo '' &&
+        echo '  [Frontend] Running at → http://localhost:80' &&
+        echo '' &&
+        nginx -g 'daemon off;'
+      "
+
+  # ── Startup URL Banner ──────────────────────────────────────────────────────
+  # One-shot container: prints all service URLs then exits.
+  urls:
+    image: busybox
+    container_name: inventory_urls
+    depends_on:
+      - api
+      - frontend
+    restart: "no"
+    command: >
+      sh -c "
+        sleep 2 &&
+        echo '' &&
+        echo '+------------------------------------------------------+' &&
+        echo '|      Inventory & Order Management System             |' &&
+        echo '+------------------------------------------------------+' &&
+        echo '|  Frontend     ->  http://localhost:80                |' &&
+        echo '|  API          ->  http://localhost:8000              |' &&
+        echo '|  Swagger Docs ->  http://localhost:8000/docs         |' &&
+        echo '|  ReDoc        ->  http://localhost:8000/redoc        |' &&
+        echo '+------------------------------------------------------+' &&
+        echo ''
+      "
+
+volumes:
+  postgres_data:
+    name: inventory_postgres_data
